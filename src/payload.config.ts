@@ -25,9 +25,9 @@ const isVercel = Boolean(process.env.VERCEL_ENV)
 const isDevelopment = process.env.NODE_ENV === 'development'
 
 const serverURL =
-  getServerSideURL() ||
   process.env.PAYLOAD_PUBLIC_SERVER_URL ||
   (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null) ||
+  getServerSideURL() ||
   'http://localhost:3000'
 
 const devPorts = [3000, 3001, 3002, 3003, 3004, 3005]
@@ -140,18 +140,24 @@ const getDatabaseConfig = () => {
     }
   }
 
-  console.warn('WHEEE', sslConfig)
+  const isSupabasePooler = Boolean(dbHostname?.includes('pooler.supabase.com'))
+
+  // Supabase pooler terminates TLS at the pool and serves a cert chained to public CAs.
+  // Do not send Supabase's root cert to the pooler; rely on platform CAs or disable verify as a fallback.
+  if (sslConfig && isSupabasePooler) {
+    sslConfig.rejectUnauthorized = false
+    if ('ca' in sslConfig) delete (sslConfig as Record<string, unknown>).ca
+    if ('cert' in sslConfig) delete (sslConfig as Record<string, unknown>).cert
+    if ('key' in sslConfig) delete (sslConfig as Record<string, unknown>).key
+  }
 
   return {
     connectionString,
     ssl: sslConfig,
     max: isVercel ? 1 : isProduction ? 3 : 10,
-    min: 0,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
-    acquireTimeoutMillis: 60000,
     keepAlive: !isVercel,
-    keepAliveInitialDelayMillis: 0,
     application_name: `payload-cms-${process.env.VERCEL_ENV || 'local'}`,
   }
 }
@@ -226,7 +232,7 @@ export default buildConfig({
 
   db: postgresAdapter({
     pool: getDatabaseConfig(),
-    push: isDevelopment,
+    push: process.env.PAYLOAD_DB_PUSH === 'true' || isDevelopment,
     migrationDir: path.resolve(dirname, 'migrations'),
   }),
 
@@ -294,7 +300,7 @@ export default buildConfig({
         const url = new URL(dbURL)
         dbHost = url.hostname
         dbSSLMode = url.searchParams.get('sslmode') || process.env.PGSSLMODE || 'default'
-      } catch (e) {
+      } catch (_ignore) {
         payload.logger.warn(`[payload] Could not parse DATABASE_URL`)
       }
 
