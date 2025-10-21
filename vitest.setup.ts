@@ -2,3 +2,4 @@
 
 // Load .env files
 import 'dotenv/config'
+console.log(process.env, 'hello world!')
