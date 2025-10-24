@@ -1,10 +1,9 @@
 import { s3Storage } from '@payloadcms/storage-s3'
-import { postgresAdapter } from '@payloadcms/db-postgres'
+import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import sharp from 'sharp'
 import path from 'path'
 import { buildConfig } from 'payload'
 import { fileURLToPath } from 'url'
-import fs from 'fs'
 
 import { Categories } from './collections/Categories'
 import { Media } from './collections/Media'
@@ -21,7 +20,6 @@ const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
 const isProduction = process.env.NODE_ENV === 'production'
-const isVercel = Boolean(process.env.VERCEL_ENV)
 const isDevelopment = process.env.NODE_ENV === 'development'
 
 const serverURL =
@@ -36,131 +34,7 @@ const devOrigins = devPorts.flatMap((port) => [
   `http://127.0.0.1:${port}`,
 ])
 
-const getDatabaseConfig = () => {
-  const connectionString = process.env.DATABASE_URL
-
-  if (!connectionString) {
-    throw new Error('DATABASE_URL environment variable is required')
-  }
-
-  let isSupabase = false
-  let dbHostname: string | undefined
-  let urlSSLMode: string | undefined
-  try {
-    const url = new URL(connectionString)
-    dbHostname = url.hostname
-    urlSSLMode = url.searchParams.get('sslmode') || undefined
-    isSupabase = url.hostname.includes('supabase.co')
-  } catch (e) {
-    console.warn('Could not parse DATABASE_URL:', e)
-  }
-
-  // Helpers to load PEM material from env/base64/path
-  const readIfExists = (p?: string) => {
-    try {
-      return p && fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  const fromBase64 = (v?: string) => {
-    try {
-      return v ? Buffer.from(v, 'base64').toString('utf8') : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  // Multiple ways to provide certificates - environment variables with different formats
-  const caPEM =
-    process.env.SUPABASE_SSL_ROOT_CERT ||
-    process.env.PG_CA_CERT ||
-    fromBase64(process.env.PG_CA_CERT_BASE64) ||
-    readIfExists(process.env.PG_CA_CERT_PATH) ||
-    readIfExists(process.env.PGSSLROOTCERT)
-
-  const certPEM =
-    process.env.SUPABASE_SSL_CERT ||
-    process.env.PG_SSL_CERT ||
-    fromBase64(process.env.PG_SSL_CERT_BASE64) ||
-    readIfExists(process.env.PG_SSL_CERT_PATH) ||
-    readIfExists(process.env.PGSSLCERT)
-
-  const keyPEM =
-    process.env.SUPABASE_SSL_KEY ||
-    process.env.PG_SSL_KEY ||
-    fromBase64(process.env.PG_SSL_KEY_BASE64) ||
-    readIfExists(process.env.PG_SSL_KEY_PATH) ||
-    readIfExists(process.env.PGSSLKEY)
-
-  // Decide SSL behavior
-  const envSSLMode = process.env.PGSSLMODE // e.g. 'require' | 'verify-ca' | 'verify-full' | 'no-verify' | 'disable'
-  const effectiveSSLMode =
-    envSSLMode || urlSSLMode || (isProduction || isSupabase ? 'require' : undefined)
-
-  let sslConfig:
-    | false
-    | {
-        rejectUnauthorized?: boolean
-        ca?: string
-        cert?: string
-        key?: string
-        servername?: string
-      }
-
-  if (effectiveSSLMode === 'disable') {
-    sslConfig = false
-  } else {
-    const shouldVerify =
-      effectiveSSLMode === 'verify-ca' ||
-      effectiveSSLMode === 'verify-full' ||
-      effectiveSSLMode === 'require'
-
-    sslConfig = {
-      rejectUnauthorized: shouldVerify,
-      ca: caPEM || undefined,
-      cert: certPEM || undefined,
-      key: keyPEM || undefined,
-      servername: dbHostname || undefined,
-    }
-
-    // When explicitly opting out of verification
-    if (effectiveSSLMode === 'no-verify') {
-      sslConfig.rejectUnauthorized = false
-    }
-
-    // If we have proper certificates, we can verify
-    if (caPEM || certPEM) {
-      sslConfig.rejectUnauthorized = true
-    } else if (!envSSLMode && (isProduction || isSupabase)) {
-      // Back-compat: if we're in prod/Supabase with no cert provided and no explicit mode,
-      // maintain previous permissive behavior to avoid breaking local setups
-      sslConfig.rejectUnauthorized = false
-    }
-  }
-
-  const isSupabasePooler = Boolean(dbHostname?.includes('pooler.supabase.com'))
-
-  // Supabase pooler terminates TLS at the pool and serves a cert chained to public CAs.
-  // Do not send Supabase's root cert to the pooler; rely on platform CAs or disable verify as a fallback.
-  if (sslConfig && isSupabasePooler) {
-    sslConfig.rejectUnauthorized = false
-    if ('ca' in sslConfig) delete (sslConfig as Record<string, unknown>).ca
-    if ('cert' in sslConfig) delete (sslConfig as Record<string, unknown>).cert
-    if ('key' in sslConfig) delete (sslConfig as Record<string, unknown>).key
-  }
-
-  return {
-    connectionString,
-    ssl: sslConfig,
-    max: isVercel ? 1 : isProduction ? 3 : 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000,
-    keepAlive: !isVercel,
-    application_name: `payload-cms-${process.env.VERCEL_ENV || 'local'}`,
-  }
-}
+// Postgres configuration removed in favor of MongoDB
 
 const getStorageConfig = () => {
   if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID) {
@@ -230,10 +104,8 @@ export default buildConfig({
 
   editor: defaultLexical,
 
-  db: postgresAdapter({
-    pool: getDatabaseConfig(),
-    push: process.env.PAYLOAD_DB_PUSH === 'true' || isDevelopment,
-    migrationDir: path.resolve(dirname, 'migrations'),
+  db: mongooseAdapter({
+    url: process.env.MONGODB_URI || '',
   }),
 
   collections: [Pages, Posts, Media, Categories, Users],
@@ -292,30 +164,13 @@ export default buildConfig({
       payload.logger.info(`[payload] Vercel Environment: ${process.env.VERCEL_ENV || 'local'}`)
       payload.logger.info(`[payload] Server URL: ${serverURL}`)
 
-      const dbURL = process.env.DATABASE_URL || ''
-      let dbHost = 'unknown'
-      let dbSSLMode = 'unknown'
-
+      const mongoURI = process.env.MONGODB_URI || ''
       try {
-        const url = new URL(dbURL)
-        dbHost = url.hostname
-        dbSSLMode = url.searchParams.get('sslmode') || process.env.PGSSLMODE || 'default'
+        const url = new URL(mongoURI.replace('mongodb+srv://', 'https://'))
+        payload.logger.info(`[payload] MongoDB Host: ${url.hostname}`)
       } catch (_ignore) {
-        payload.logger.warn(`[payload] Could not parse DATABASE_URL`)
+        payload.logger.warn(`[payload] Could not parse MONGODB_URI`)
       }
-
-      payload.logger.info(`[payload] Database Host: ${dbHost}`)
-      payload.logger.info(`[payload] SSL Mode: ${dbSSLMode}`)
-
-      // Log SSL certificate status
-      const hasCACert = Boolean(process.env.SUPABASE_SSL_ROOT_CERT || process.env.PG_CA_CERT)
-      const hasClientCert = Boolean(process.env.SUPABASE_SSL_CERT || process.env.PG_SSL_CERT)
-      payload.logger.info(
-        `[payload] SSL CA Certificate: ${hasCACert ? 'Provided' : 'Not provided'}`,
-      )
-      payload.logger.info(
-        `[payload] SSL Client Certificate: ${hasClientCert ? 'Provided' : 'Not provided'}`,
-      )
 
       try {
         const testQuery = await payload.find({
