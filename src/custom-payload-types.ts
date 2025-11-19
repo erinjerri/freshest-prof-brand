@@ -11,6 +11,6 @@ export type CardPostData = {
     description: string // Always provided with fallback
     image: (Media & { url: string; alt: string }) | null // Match mapPostToCard output
   }
-  categories: (number | Category)[] | null // CAN be null, matches mapPostToCard output
+  categories: (string | Category)[] | null // CAN be null, matches Post.categories (Mongo IDs are strings)
   publishedAt: string // Always provided with fallback
 }

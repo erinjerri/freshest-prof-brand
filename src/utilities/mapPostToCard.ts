@@ -4,8 +4,8 @@ import type { CardPostData } from '@/custom-payload-types'
 export function mapPostToCard(post: Post): CardPostData {
   const validCategories = Array.isArray(post.categories)
     ? post.categories.filter(
-        (cat): cat is number | Category =>
-          typeof cat === 'number' || (typeof cat === 'object' && cat !== null && 'id' in cat),
+        (cat): cat is string | Category =>
+          typeof cat === 'string' || (typeof cat === 'object' && cat !== null && 'id' in cat),
       )
     : null
 
