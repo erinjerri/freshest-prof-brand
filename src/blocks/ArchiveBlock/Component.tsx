@@ -15,9 +15,15 @@ export const ArchiveBlock: React.FC<ArchiveBlockProps & { id?: string }> = (prop
     if (!categories || categories.length === 0) return null
     return categories
       .map((cat) =>
-        typeof cat === 'object' && cat ? cat.id : typeof cat === 'number' ? cat : null,
+        typeof cat === 'object' && cat
+          ? String(cat.id)
+          : typeof cat === 'string'
+            ? cat
+            : typeof cat === 'number'
+              ? String(cat)
+              : null,
       )
-      .filter((v): v is number => v !== null)
+      .filter((v): v is string => v !== null)
   }, [categories])
 
   useEffect(() => {
@@ -69,7 +75,13 @@ export const ArchiveBlock: React.FC<ArchiveBlockProps & { id?: string }> = (prop
               if (!post.categories || post.categories.length === 0) return false
               return post.categories.some((cat) => {
                 const catId =
-                  typeof cat === 'object' && cat ? cat.id : typeof cat === 'number' ? cat : null
+                  typeof cat === 'object' && cat
+                    ? String(cat.id)
+                    : typeof cat === 'string'
+                      ? cat
+                      : typeof cat === 'number'
+                        ? String(cat)
+                        : null
                 return catId !== null && selectedCategoryIds.includes(catId)
               })
             })
