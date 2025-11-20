@@ -1,3 +1,4 @@
+// payload.config.ts
 import { s3Storage } from '@payloadcms/storage-s3'
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import sharp from 'sharp'
@@ -19,32 +20,48 @@ import { getServerSideURL } from './utilities/getURL'
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
-const isProduction = process.env.NODE_ENV === 'production'
-const isDevelopment = process.env.NODE_ENV === 'development'
+/* -------------------------------------------------------------------------- */
+/*  Environment helpers                                                       */
+/* -------------------------------------------------------------------------- */
+const env = (key: string, fallback?: string): string => {
+  const value = process.env[key] ?? fallback
+  if (value === undefined) {
+    throw new Error(`Environment variable ${key} is required but not set`)
+  }
+  return value
+}
 
+/* -------------------------------------------------------------------------- */
+/*  Server URL                                                                */
+/* -------------------------------------------------------------------------- */
 const serverURL =
   process.env.PAYLOAD_PUBLIC_SERVER_URL ||
   (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null) ||
   getServerSideURL() ||
   'http://localhost:3000'
 
-const devPorts = [3000, 3001, 3002, 3003, 3004, 3005]
-const devOrigins = devPorts.flatMap((port) => [
-  `http://localhost:${port}`,
-  `http://127.0.0.1:${port}`,
-])
+/* -------------------------------------------------------------------------- */
+/*  Development origins (CORS / CSRF)                                         */
+/* -------------------------------------------------------------------------- */
+const devPorts = [3000, 3001, 3002, 3003, 3004, 3005] as const
+const devOrigins = devPorts.flatMap((p) => [`http://localhost:${p}`, `http://127.0.0.1:${p}`])
 
-// Postgres configuration removed in favor of MongoDB
+const allowedOrigins = [
+  serverURL,
+  ...(process.env.NODE_ENV === 'development' ? devOrigins : []),
+].filter((u): u is string => Boolean(u))
 
-const getStorageConfig = () => {
-  if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID) {
-    return null
-  }
+/* -------------------------------------------------------------------------- */
+/*  S3 storage (optional)                                                     */
+/* -------------------------------------------------------------------------- */
+const getStorageConfig = (): ReturnType<typeof s3Storage> | null => {
+  if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID) return null
 
   return s3Storage({
     collections: {
       [Media.slug]: {
         generateURL: ({ filename }) => {
+          // Supabase detection
           if (process.env.S3_ENDPOINT?.includes('supabase')) {
             const projectId =
               process.env.SUPABASE_PROJECT_ID ||
@@ -54,7 +71,6 @@ const getStorageConfig = () => {
               console.warn('Could not determine Supabase project ID')
               return `${process.env.S3_ENDPOINT}/${process.env.S3_BUCKET}/${filename}`
             }
-
             return `https://${projectId}.supabase.co/storage/v1/object/public/${process.env.S3_BUCKET}/${filename}`
           }
 
@@ -62,6 +78,7 @@ const getStorageConfig = () => {
             process.env.S3_PUBLIC_URL ||
             process.env.S3_ENDPOINT?.replace('/s3', '') ||
             `https://${process.env.S3_BUCKET}.s3.${process.env.S3_REGION || 'us-west-1'}.amazonaws.com`
+
           return `${baseUrl}/${filename}`
         },
       },
@@ -72,7 +89,7 @@ const getStorageConfig = () => {
       region: process.env.S3_REGION || 'us-west-1',
       credentials: {
         accessKeyId: process.env.S3_ACCESS_KEY_ID,
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+        secretAccessKey: env('S3_SECRET_ACCESS_KEY'),
       },
       forcePathStyle:
         process.env.S3_FORCE_PATH_STYLE === 'true' ||
@@ -81,6 +98,20 @@ const getStorageConfig = () => {
   })
 }
 
+/* -------------------------------------------------------------------------- */
+/*  MongoDB URI (read lazily; validate only if present)                       */
+/* -------------------------------------------------------------------------- */
+const mongoURI = process.env.MONGODB_URI
+if (mongoURI && !mongoURI.startsWith('mongodb://') && !mongoURI.startsWith('mongodb+srv://')) {
+  throw new Error(
+    'MONGODB_URI must start with "mongodb://" or "mongodb+srv://". ' +
+      `Current value: "${mongoURI}"`,
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Payload config                                                            */
+/* -------------------------------------------------------------------------- */
 export default buildConfig({
   serverURL,
 
@@ -89,9 +120,7 @@ export default buildConfig({
       beforeLogin: ['@/components/BeforeLogin'],
       beforeDashboard: ['@/components/BeforeDashboard'],
     },
-    importMap: {
-      baseDir: path.resolve(dirname),
-    },
+    importMap: { baseDir: path.resolve(dirname) },
     user: Users.slug,
     livePreview: {
       breakpoints: [
@@ -105,24 +134,19 @@ export default buildConfig({
   editor: defaultLexical,
 
   db: mongooseAdapter({
-    url: process.env.MONGODB_URI || '',
+    url: mongoURI || '',
   }),
 
   collections: [Pages, Posts, Media, Categories, Users],
 
   globals: [Header, Footer],
 
-  cors: [serverURL, ...(isDevelopment ? devOrigins : [])].filter((url): url is string =>
-    Boolean(url),
-  ),
-
-  csrf: [serverURL, ...(isDevelopment ? devOrigins : [])].filter((url): url is string =>
-    Boolean(url),
-  ),
+  cors: allowedOrigins,
+  csrf: allowedOrigins,
 
   plugins: [...plugins, getStorageConfig()].filter(Boolean),
 
-  secret: process.env.PAYLOAD_SECRET || '',
+  secret: env('PAYLOAD_SECRET'),
 
   sharp,
 
@@ -134,20 +158,16 @@ export default buildConfig({
     access: {
       run: ({ req }) => {
         if (req.user) return true
-
         const authHeader = req.headers.get('authorization')
         const cronSecret = process.env.CRON_SECRET
-        if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
-          return true
-        }
-
+        if (cronSecret && authHeader === `Bearer ${cronSecret}`) return true
         return false
       },
     },
     tasks: [],
   },
 
-  ...(isProduction && {
+  ...(process.env.NODE_ENV === 'production' && {
     rateLimit: {
       window: 15 * 60 * 1000,
       max: 1000,
@@ -156,51 +176,47 @@ export default buildConfig({
     },
   }),
 
+  /* ---------------------------------------------------------------------- */
+  /*  onInit – detailed startup diagnostics                                 */
+  /* ---------------------------------------------------------------------- */
   onInit: async (payload) => {
-    const startTime = Date.now()
+    const start = Date.now()
 
+    payload.logger.info(`[payload] Environment: ${process.env.NODE_ENV ?? 'unknown'}`)
+    payload.logger.info(`[payload] Vercel Env: ${process.env.VERCEL_ENV ?? 'local'}`)
+    payload.logger.info(`[payload] Server URL: ${serverURL}`)
+    if (mongoURI) {
+      payload.logger.info(
+        `[payload] MongoDB URI: ${mongoURI.replace(/:[^:@]+@/, ':***@')} (scheme OK)`,
+      )
+    } else {
+      payload.logger.error('[payload] MONGODB_URI is not set. Please define it in your env.')
+      throw new Error('MONGODB_URI is required but not set')
+    }
+
+    // Test DB connectivity
     try {
-      payload.logger.info(`[payload] Environment: ${process.env.NODE_ENV || 'unknown'}`)
-      payload.logger.info(`[payload] Vercel Environment: ${process.env.VERCEL_ENV || 'local'}`)
-      payload.logger.info(`[payload] Server URL: ${serverURL}`)
-
-      const mongoURI = process.env.MONGODB_URI || ''
-      try {
-        const url = new URL(mongoURI.replace('mongodb+srv://', 'https://'))
-        payload.logger.info(`[payload] MongoDB Host: ${url.hostname}`)
-      } catch (_ignore) {
-        payload.logger.warn(`[payload] Could not parse MONGODB_URI`)
+      const test = await payload.find({
+        collection: 'pages',
+        limit: 1,
+        depth: 0,
+        overrideAccess: true,
+        pagination: false,
+      })
+      const elapsed = Date.now() - start
+      payload.logger.info(`[payload] DB OK – ${elapsed}ms – ${test.totalDocs} page(s) found`)
+    } catch (err) {
+      payload.logger.error('[payload] DB connection failed', err)
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error(`Database connection failed: ${String(err)}`)
       }
+    }
 
-      try {
-        const testQuery = await payload.find({
-          collection: 'pages',
-          limit: 1,
-          depth: 0,
-          overrideAccess: true,
-          pagination: false,
-        })
-
-        const initTime = Date.now() - startTime
-        payload.logger.info(`[payload] Database connectivity: OK (${initTime}ms)`)
-        payload.logger.info(`[payload] Found ${testQuery.totalDocs} pages`)
-      } catch (error) {
-        payload.logger.error(`[payload] Database connectivity failed:`, error)
-        if (isProduction) {
-          throw new Error(`Database connection failed: ${String(error)}`)
-        }
-      }
-
-      if (process.env.S3_BUCKET) {
-        payload.logger.info(`[payload] Storage: S3 configured (bucket: ${process.env.S3_BUCKET})`)
-      } else {
-        payload.logger.info(`[payload] Storage: Local filesystem`)
-      }
-    } catch (error) {
-      payload.logger.error(`[payload] Initialization error:`, error)
-      if (isProduction) {
-        throw error
-      }
+    // Storage info
+    if (process.env.S3_BUCKET) {
+      payload.logger.info(`[payload] Storage: S3 (bucket: ${process.env.S3_BUCKET})`)
+    } else {
+      payload.logger.info('[payload] Storage: Local filesystem')
     }
   },
 })

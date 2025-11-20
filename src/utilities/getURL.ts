@@ -1,15 +1,24 @@
 // utilities/getURL.ts
 
+const normalizeOrigin = (value: string | undefined | null): string | null => {
+  if (!value) return null
+  const trimmed = value.trim().replace(/\/+$/, '') // drop trailing slashes
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  // If user provided bare domain like "example.com", assume https
+  return `https://${trimmed}`
+}
+
 export const getServerSideURL = (): string => {
-  // In production, use NEXT_PUBLIC_SERVER_URL
-  if (process.env.NEXT_PUBLIC_SERVER_URL) {
-    return process.env.NEXT_PUBLIC_SERVER_URL
+  // In production, prefer explicit public server URL
+  const envURL = normalizeOrigin(process.env.NEXT_PUBLIC_SERVER_URL)
+  if (envURL) {
+    return envURL
   }
 
   // In development, default to localhost
   if (process.env.NODE_ENV === 'development') {
     const port = process.env.PORT || '3000'
-    return process.env.NEXT_PUBLIC_SERVER_URL || `http://localhost:${port}`
+    return `http://localhost:${port}`
   }
 
   // Fallback for Vercel deployment

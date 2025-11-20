@@ -24,7 +24,6 @@ export default function FilterArchive({ posts, categories }: Props) {
   useEffect(() => {
     const tag = searchParams.get('tag')
     setActiveTag((tag || 'all').toLowerCase())
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams])
 
   const onSelect = (slug: string) => {
@@ -40,7 +39,7 @@ export default function FilterArchive({ posts, categories }: Props) {
     return posts.filter((p) => {
       if (!p.categories || p.categories.length === 0) return false
       return p.categories.some((c) => {
-        if (typeof c === 'number') return false
+        if (typeof c === 'string') return false
         return (c.slug || '').toLowerCase() === activeTag
       })
     })
