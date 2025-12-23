@@ -6,8 +6,8 @@ import payload from 'payload'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 import { Readable } from 'node:stream'
 
-import payloadConfig from '@/payload.config'
-import payloadPostgresConfig from '@/payload.postgres.config'
+import payloadConfig from '../src/payload.config'
+import payloadPostgresConfig from '../src/payload.postgres.config'
 
 const tempMediaDir = path.resolve(os.tmpdir(), 'payload-migration-downloads')
 

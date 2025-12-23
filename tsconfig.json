@@ -22,6 +22,7 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@payload-config": ["./src/payload.config.ts"],
+      "@/payload.config": ["./src/payload.config.ts"],
       "@/*": ["./src/*"],
       "@/custom-payload-types": ["./src/custom-payload-types.ts"],
       "@utils/*": ["./src/utilities/*"]
@@ -38,7 +39,8 @@
     "playwright.config.ts",
     "vitest.config.mts",
     "tests/**/*.ts",
-    "tests/**/*.tsx"
+    "tests/**/*.tsx",
+    "*.ts"
   ],
   "exclude": ["node_modules", ".next", "coverage", "dist"]
 }

@@ -1,5 +1,5 @@
 import payload from 'payload'
-import config from '@/payload.config'
+import config from './src/payload.config'
 
 async function main() {
   await payload.init({ secret: process.env.PAYLOAD_SECRET, config })
