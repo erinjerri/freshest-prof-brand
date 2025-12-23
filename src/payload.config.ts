@@ -52,34 +52,52 @@ const allowedOrigins = [
 ].filter((u): u is string => Boolean(u))
 
 /* -------------------------------------------------------------------------- */
-/*  S3 storage (optional)                                                     */
+/*  S3 storage (Supabase-compatible)                                          */
 /* -------------------------------------------------------------------------- */
 const getStorageConfig = (): ReturnType<typeof s3Storage> | null => {
-  if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID) return null
+  if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID) {
+    console.warn('⚠️  S3 storage not configured - using local storage')
+    return null
+  }
+
+  // Extract Supabase project ID from various sources
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
+  const projectId =
+    process.env.SUPABASE_PROJECT_ID ||
+    supabaseUrl?.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1] ||
+    process.env.S3_ENDPOINT?.match(/([a-zA-Z0-9]+)\.supabase/)?.[1]
+
+  const isSupabase = Boolean(
+    process.env.S3_ENDPOINT?.includes('supabase') || 
+    supabaseUrl?.includes('supabase')
+  )
+
+  console.log('📦 Storage Configuration:')
+  console.log(`   Bucket: ${process.env.S3_BUCKET}`)
+  console.log(`   Endpoint: ${process.env.S3_ENDPOINT || 'default'}`)
+  console.log(`   Supabase: ${isSupabase}`)
+  console.log(`   Project ID: ${projectId || 'not detected'}`)
 
   return s3Storage({
     collections: {
       [Media.slug]: {
+        prefix: 'media',
         generateURL: ({ filename }) => {
-          // Supabase detection
-          if (process.env.S3_ENDPOINT?.includes('supabase')) {
-            const projectId =
-              process.env.SUPABASE_PROJECT_ID ||
-              process.env.S3_ENDPOINT?.match(/([a-zA-Z0-9]+)\.supabase/)?.[1]
-
-            if (!projectId) {
-              console.warn('Could not determine Supabase project ID')
-              return `${process.env.S3_ENDPOINT}/${process.env.S3_BUCKET}/${filename}`
-            }
-            return `https://${projectId}.supabase.co/storage/v1/object/public/${process.env.S3_BUCKET}/${filename}`
+          // Supabase Storage URL generation
+          if (isSupabase && projectId) {
+            const bucket = process.env.S3_BUCKET
+            const url = `https://${projectId}.supabase.co/storage/v1/object/public/${bucket}/media/${filename}`
+            console.log(`   Generated URL: ${url}`)
+            return url
           }
 
+          // Generic S3 URL
           const baseUrl =
             process.env.S3_PUBLIC_URL ||
             process.env.S3_ENDPOINT?.replace('/s3', '') ||
             `https://${process.env.S3_BUCKET}.s3.${process.env.S3_REGION || 'us-west-1'}.amazonaws.com`
 
-          return `${baseUrl}/${filename}`
+          return `${baseUrl}/media/${filename}`
         },
       },
     },
@@ -89,11 +107,9 @@ const getStorageConfig = (): ReturnType<typeof s3Storage> | null => {
       region: process.env.S3_REGION || 'us-west-1',
       credentials: {
         accessKeyId: process.env.S3_ACCESS_KEY_ID,
-        secretAccessKey: env('S3_SECRET_ACCESS_KEY'),
+        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
       },
-      forcePathStyle:
-        process.env.S3_FORCE_PATH_STYLE === 'true' ||
-        Boolean(process.env.S3_ENDPOINT?.includes('supabase')),
+      forcePathStyle: true, // Required for Supabase
     },
   })
 }
@@ -101,7 +117,7 @@ const getStorageConfig = (): ReturnType<typeof s3Storage> | null => {
 /* -------------------------------------------------------------------------- */
 /*  MongoDB URI (read lazily; validate only if present)                       */
 /* -------------------------------------------------------------------------- */
-const mongoURI = process.env.MONGODB_URI
+const mongoURI = process.env.MONGODB_URI || process.env.DATABASE_URI
 if (mongoURI && !mongoURI.startsWith('mongodb://') && !mongoURI.startsWith('mongodb+srv://')) {
   throw new Error(
     'MONGODB_URI must start with "mongodb://" or "mongodb+srv://". ' +
@@ -212,9 +228,27 @@ export default buildConfig({
       }
     }
 
-    // Storage info
+    // Storage info with detailed diagnostics
     if (process.env.S3_BUCKET) {
-      payload.logger.info(`[payload] Storage: S3 (bucket: ${process.env.S3_BUCKET})`)
+      payload.logger.info(`[payload] Storage: S3/Supabase (bucket: ${process.env.S3_BUCKET})`)
+      payload.logger.info(`[payload] Endpoint: ${process.env.S3_ENDPOINT || 'default'}`)
+      
+      // Check if we can query media
+      try {
+        const mediaCheck = await payload.find({
+          collection: 'media',
+          limit: 3,
+          depth: 0,
+          overrideAccess: true,
+        })
+        payload.logger.info(`[payload] Media items: ${mediaCheck.totalDocs} found`)
+        if (mediaCheck.docs.length > 0) {
+          const sample = mediaCheck.docs[0] as any
+          payload.logger.info(`[payload] Sample media URL: ${sample.url || 'NO URL'}`)
+        }
+      } catch (err) {
+        payload.logger.warn('[payload] Could not query media collection', err)
+      }
     } else {
       payload.logger.info('[payload] Storage: Local filesystem')
     }
