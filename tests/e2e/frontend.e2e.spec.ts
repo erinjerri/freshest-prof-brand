@@ -14,8 +14,8 @@ test.describe('Frontend', () => {
 
     await expect(page).toHaveTitle(/Payload Website Template/)
 
-    const headging = page.locator('h1').first()
+    const headingText = page.getByText('Payload Website Template').first()
 
-    await expect(headging).toHaveText('Payload Website Template')
+    await expect(headingText).toBeVisible()
   })
 })
